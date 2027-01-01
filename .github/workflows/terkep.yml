@@ -1,0 +1,77 @@
+name: Ausztria-térkép
+on:
+  workflow_dispatch:
+    inputs:
+      keret:
+        description: "Terület: lon0,lat0,lon1,lat1 (üres = egész Ausztria)"
+        default: "9.52,46.84,10.24,47.60"
+        required: false
+      kiadas:
+        description: "Kiadás neve"
+        default: "vorarlberg"
+        required: true
+permissions:
+  contents: write
+concurrency: { group: terkep, cancel-in-progress: false }
+jobs:
+  felbont:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs: { blokkok: "${{ steps.l.outputs.b }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -q -r requirements.txt
+      - name: OSM-kivonat letöltése
+        run: |
+          curl -sSfL --retry 5 -o austria-latest.osm.pbf https://download.geofabrik.de/europe/austria-latest.osm.pbf
+          curl -sSfL --retry 5 https://download.geofabrik.de/europe/austria-latest.osm.pbf.md5 | md5sum -c
+      - name: Felbontás blokkokra
+        env: { KERET: "${{ inputs.keret }}" }
+        run: python eszkoz/felbont.py austria-latest.osm.pbf blokk $KERET
+      - id: l
+        run: python -c "import json;print('b='+json.dumps(['%d_%d'%tuple(b) for b in json.load(open('blokk/blokkok.json'))]))" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: blokk, path: blokk, retention-days: 2, compression-level: 0 }
+  csempe:
+    needs: felbont
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: { b: "${{ fromJson(needs.felbont.outputs.blokkok) }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -q -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with: { name: blokk, path: blokk }
+      - run: python eszkoz/csempe.py blokk ki "${{ matrix.b }}"
+      - uses: actions/upload-artifact@v4
+        with: { name: "csomag-${{ matrix.b }}", path: ki, retention-days: 2, compression-level: 0 }
+  kiad:
+    needs: [felbont, csempe]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -q -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with: { name: blokk, path: blokk }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "csomag-*", path: ki, merge-multiple: true }
+      - name: Ellenőrzés
+        run: python eszkoz/ellenor.py ki blokk/jaratok.json blokk/blokkok.json | tee ki/ellenorzes.txt; exit ${PIPESTATUS[0]}
+      - name: Közzététel
+        env: { GH_TOKEN: "${{ github.token }}", NEV: "${{ inputs.kiadas }}" }
+        run: |
+          zstd -q -19 blokk/jaratok.json -o ki/jaratok.json.zst
+          T="$NEV-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$T" --draft --title "$T" --notes "Térképcsomagok. © OpenStreetMap contributors (ODbL 1.0); © BEV, ALS-Höhenraster (CC BY 4.0); Copernicus DEM GLO-30."
+          gh release upload "$T" ki/*
+          gh release edit "$T" --draft=false

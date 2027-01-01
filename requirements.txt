@@ -1,0 +1,7 @@
+numpy==2.6.0
+scipy==1.18.1
+rasterio==1.5.2
+osmium==4.4.0
+shapely==2.2.0
+zstandard==0.26.0
+pillow

@@ -1,0 +1,7 @@
+venv/
+forras/
+blokk/
+ki/
+__pycache__/
+*.pbf
+*.atcs
