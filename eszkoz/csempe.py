@@ -96,11 +96,12 @@ for o, L, _, _ in UTL:
     if hd: tI.append(L[:-1]); tJ.append(L[1:]); tS.append(14 * gy * gy / d)
     if len(L) > 2:
         a, b = d[:-1], d[1:]; c = gy * np.sqrt((15. ** 4) * (a + b) / 2) / ((a + b) / 2); k = np.arange(sor, sor + len(a)); sor += len(a); I += [k, k, k]; J += [L[:-2], L[1:-1], L[2:]]; V += [c / a, -c * (1 / a + 1 / b), c / b]
-w[fedett | ~benn] = 0; w[kapu] = 1e6; eps = np.where(fedett | ~benn, 1e-9, 1e-4); Q = sp.csr_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), (sor, N)); A = Q.T @ Q
+w[fedett | ~benn] = 0; w[kapu] = 1e6; eps = np.where(fedett | ~benn, 1e-9, 1e-4); Q = sp.csr_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), (sor, N)) if V else sp.csr_matrix((1, N)); A = Q.T @ Q
 if tI: a, b, c = map(np.concatenate, (tI, tJ, tS)); k = np.arange(len(a)); R = sp.csr_matrix((np.r_[np.sqrt(c), -np.sqrt(c)], (np.r_[k, k], np.r_[a, b])), (len(a), N)); A = A + R.T @ R
 H = D.copy(); ww = w.copy()
-for it in range(4): H = splu((A + sp.diags(ww + eps)).tocsc(), permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True)).solve((ww + eps) * D); ww = w * np.minimum(1, .5 / np.maximum(np.abs(H - D), 1e-6))
-r = np.abs(H - D)[(w > 0) & benn]; lep('útmagasság kész; eltérés a tereptől: medián %.2f, 95%%: %.2f, 99%%: %.2f m' % tuple(np.percentile(r, (50, 95, 99))))
+for it in range(4 if N else 0): H = splu(      # határszéli blokkban lehet, hogy egyetlen út sincs
+        (A + sp.diags(ww + eps)).tocsc(), permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True)).solve((ww + eps) * D); ww = w * np.minimum(1, .5 / np.maximum(np.abs(H - D), 1e-6))
+r = np.abs(H - D)[(w > 0) & benn]; r = r if len(r) else np.zeros(1); lep('útmagasság kész; eltérés a tereptől: medián %.2f, 95%%: %.2f, 99%%: %.2f m' % tuple(np.percentile(r, (50, 95, 99))))
 # ---- élek csomóponttól csomópontig, csempénként
 NEVEK = collections.defaultdict(dict); cst = {c: collections.defaultdict(list) for c in CSK}; jel = dict(el=0, lejt15=0, km=0.)
 def nevi(c, s):
@@ -112,6 +113,7 @@ def ritkit(L, val):
         j = i + 1
         while j < len(L) - 1 and not val[j]:
             k = np.arange(i + 1, j + 1); s = np.hypot(PX[L[k]] - PX[L[i]], PY[L[k]] - PY[L[i]]) / max(np.hypot(PX[L[j + 1]] - PX[L[i]], PY[L[j + 1]] - PY[L[i]]), 1e-6)
+            if max(abs(PX[L[j + 1]] - PX[L[i]]), abs(PY[L[j + 1]] - PY[L[i]])) > 32000: break        # i2-be férjen a különbség
             if np.abs(H[L[i]] + (H[L[j + 1]] - H[L[i]]) * s - H[L[k]]).max() > .05: break
             j += 1
         jo.append(j); i = j
