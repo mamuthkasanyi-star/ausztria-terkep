@@ -3,7 +3,7 @@ Blokkonként egy soronkénti JSON (zstd): [fajta, azonosító, címkék, koordin
 import io, json, os, sys, time
 import numpy as np, osmium, zstandard
 sys.path.insert(0, os.path.dirname(__file__)); from kozos import *
-BE, KI = sys.argv[1:3]; KERET = [float(v) for v in sys.argv[3].split(',')] if len(sys.argv) > 3 else None; os.makedirs(KI, exist_ok=True); RAH = 30000   # kb. 1,5 km
+BE, KI = sys.argv[1:3]; KERET = [float(v) for v in sys.argv[3].split(',')] if len(sys.argv) > 3 else None; os.makedirs(KI, exist_ok=True); RAH, ALAGUT = 30000, 400000   # kb. 1,5 km; alagútnál kb. 20 km, hogy a hosszú alagút mindkét vége minden érintett blokkban meglegyen
 UT = {'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'service', 'pedestrian', 'track', 'road', *(f'{k}_link' for k in ('motorway', 'trunk', 'primary', 'secondary', 'tertiary'))}
 UTC = ('highway', 'name', 'ref', 'lanes', 'width', 'maxspeed', 'oneway', 'bridge', 'tunnel', 'covered', 'junction', 'layer', 'surface', 'tracktype', 'service', 'access', 'bus', 'lit', 'sidewalk', 'incline')
 HZC = ('building', 'building:levels', 'height', 'roof:shape', 'roof:levels', 'roof:height', 'roof:colour', 'roof:material', 'building:colour', 'building:material', 'amenity', 'shop', 'tourism', 'man_made')
@@ -13,7 +13,7 @@ PNC = ('name', 'ref', 'direction', 'maxspeed', 'population', 'ele', 'shelter', '
 TER = {'landuse': {'forest', 'meadow', 'grass', 'farmland', 'orchard', 'vineyard', 'residential', 'industrial', 'commercial', 'retail', 'farmyard', 'cemetery', 'quarry', 'construction', 'railway', 'allotments', 'recreation_ground', 'village_green', 'reservoir', 'basin'},
        'natural': {'wood', 'water', 'scrub', 'grassland', 'heath', 'bare_rock', 'scree', 'glacier', 'wetland', 'sand', 'shingle', 'fell', 'rock'}, 'leisure': {'park', 'pitch', 'garden', 'golf_course', 'playground', 'sports_centre'}, 'amenity': {'parking', 'school', 'kindergarten'}, 'waterway': {'riverbank'}, 'highway': {'pedestrian', 'service'}}
 ki = {}
-def sor(x0, y0, x1, y1, o):
+def sor(x0, y0, x1, y1, o, RAH=RAH):
     s = None
     for bx in range(int(x0 - RAH) // BL, int(x1 + RAH) // BL + 1):
         for by in range(int(y0 - RAH) // BL, int(y1 + RAH) // BL + 1):
@@ -48,7 +48,7 @@ for o in osmium.FileProcessor(BE).with_locations(index).with_areas(terulet).with
             p = [n for n in o.nodes if n.location.valid()]
             if len(p) < 2: continue
             a = pontok(p)
-            if bent(a): sor(*a.min(0), *a.max(0), ['u', o.id, cimke(t, UTC), a.ravel().tolist(), [n.ref for n in p]]); szam['ut'] += 1
+            if bent(a): sor(*a.min(0), *a.max(0), ['u', o.id, cimke(t, UTC), a.ravel().tolist(), [n.ref for n in p]], ALAGUT if t.get('tunnel', 'no') not in ('no', 'building_passage') else RAH); szam['ut'] += 1
             continue
         for k, L in VON.items():
             if t.get(k) in L:

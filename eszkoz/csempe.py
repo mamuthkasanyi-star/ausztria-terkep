@@ -9,11 +9,17 @@ BE, KI, NEV = sys.argv[1:4]; BX, BY = map(int, NEV.split('_')); os.makedirs(KI, 
 X0, Y0 = BX * BL, BY * BL; CSK = [(x, y) for y in range(Y0 // CS, (Y0 + BL) // CS) for x in range(X0 // CS, (X0 + BL) // CS)]
 if len(sys.argv) > 4: q = [int(v) for v in sys.argv[4].split(',')]; CSK = [(x, y) for x, y in CSK if q[0] <= x <= q[2] and q[1] <= y <= q[3]]
 RAH = 30000; KX0, KY0 = min(x for x, _ in CSK) * CS - RAH, min(y for _, y in CSK) * CS - RAH; KX1, KY1 = (max(x for x, _ in CSK) + 1) * CS + RAH, (max(y for _, y in CSK) + 1) * CS + RAH
+alagut = lambda o: o[0] == 'u' and o[2].get('tunnel', 'no') not in ('no', 'building_passage'); tavoli = []
 M1 = float(meter((KY0 + KY1) / 2)); S = collections.defaultdict(list)
 for l in io.TextIOWrapper(zstandard.ZstdDecompressor().stream_reader(open(f'{BE}/{NEV}.jsonl.zst', 'rb')), encoding='utf-8'):
     o = json.loads(l); a = np.array(o[3], np.int64).reshape(-1, 2)
-    if a[:, 0].max() < KX0 or a[:, 0].min() > KX1 or a[:, 1].max() < KY0 or a[:, 1].min() > KY1: continue
-    o[3] = a; S[o[0]].append(o)
+    o[3] = a
+    if a[:, 0].max() < KX0 or a[:, 0].min() > KX1 or a[:, 1].max() < KY0 or a[:, 1].min() > KY1: alagut(o) and tavoli.append(o); continue
+    S[o[0]].append(o)
+# a területről kinyúló hosszú alagutak távoli szakaszai is kellenek, különben a két blokkban más magasság jönne ki
+lanc = {n for o in S['u'] if alagut(o) for n in (o[4][0], o[4][-1])}; uj = True
+while uj:
+    uj = [o for o in tavoli if o[4][0] in lanc or o[4][-1] in lanc]; tavoli = [o for o in tavoli if o[4][0] not in lanc and o[4][-1] not in lanc]; S['u'] += uj; lanc |= {n for o in uj for n in (o[4][0], o[4][-1])}
 lep = lambda s: print('%5.0f s  %s' % (time.time() - T0, s), flush=True); lep({k: len(v) for k, v in S.items()})
 mag = Magas(KX0, KY0, KX1, KY1); lep('magasság betöltve')
 # ---- utak: osztály, szélesség, sebesség
@@ -63,19 +69,38 @@ PX, PY = np.array(PX, float), np.array(PY, float); N = len(PX); kulcs = np.zeros
 for k, i in pid.items(): kulcs[i] = k
 lep(f'útpont {N}')
 # ---- az úthálózat magassága: a terephez illeszkedő, legkisebb görbületű felület az egész hálózaton egyszerre (csomópontban közös magasság)
-D = mag(PX, PY).astype(float); w = np.zeros(N); I, J, V, B = [], [], [], []; sor = 0; tI, tJ, tS = [], [], []; fedett = np.zeros(N, bool); szabad = np.zeros(N, bool)
+benn = (PX >= KX0) & (PX <= KX1) & (PY >= KY0) & (PY <= KY1); D = np.zeros(N); D[benn] = mag(PX[benn], PY[benn]); w = np.zeros(N); kapu = []
+# blokkhatárt átlépő alagútlánc: a végei pontosan a terepen vannak, így minden blokkban ugyanaz a magassága
+fok_ = collections.Counter(n for o in S['u'] if alagut(o) for n in (o[4][0], o[4][-1])); szomsz = collections.defaultdict(list)
+for o in S['u']:
+    if alagut(o): szomsz[o[4][0]].append(o); szomsz[o[4][-1]].append(o)
+nyilt = {n for o in S['u'] if not alagut(o) for n in o[4]}; volt = set()
+for n0 in list(szomsz):
+    if n0 in volt: continue
+    volt.add(n0); sorb = [n0]; tag = {}
+    while sorb:
+        for o in szomsz[sorb.pop()]:
+            tag[o[1]] = o
+            for n in (o[4][0], o[4][-1]):
+                if n not in volt: volt.add(n); sorb.append(n)
+    a = np.concatenate([o[3] for o in tag.values()]) // BL
+    if (a.min(0) != a.max(0)).any(): kapu += [pid[n] for o in tag.values() for n in (o[4][0], o[4][-1]) if fok_[n] == 1 and (o[2]['highway'] != 'service' or n in nyilt)]
+for i in kapu:
+    if not benn[i]: D[i] = Magas(PX[i], PY[i], PX[i] + 1, PY[i] + 1)(PX[i:i + 1], PY[i:i + 1])[0]
+I, J, V, B = [], [], [], []; sor = 0; tI, tJ, tS = [], [], []; fedett = np.zeros(N, bool); szabad = np.zeros(N, bool)
 for o, L, _, _ in UTL:
     t = o[2]; hd = t.get('bridge', 'no') != 'no' or t.get('tunnel', 'no') not in ('no', 'building_passage'); L = np.array(L); d = np.maximum(np.hypot(np.diff(PX[L]), np.diff(PY[L])) * M1, .3); u = np.zeros(len(L)); u[:-1] += d / 2; u[1:] += d / 2
     if hd: fedett[L[1:-1]] = True
     else: w[L] += u; szabad[L] = True
-    if hd: tI.append(L[:-1]); tJ.append(L[1:]); tS.append(14 / d)
+    gy = 1e-2 if alagut(o) and t['highway'] == 'service' else 1.           # a menekülő- és üzemi alagút igazodik a főcsőhöz, nem fordítva
+    if hd: tI.append(L[:-1]); tJ.append(L[1:]); tS.append(14 * gy * gy / d)
     if len(L) > 2:
-        a, b = d[:-1], d[1:]; c = np.sqrt((15. ** 4) * (a + b) / 2) / ((a + b) / 2); k = np.arange(sor, sor + len(a)); sor += len(a); I += [k, k, k]; J += [L[:-2], L[1:-1], L[2:]]; V += [c / a, -c * (1 / a + 1 / b), c / b]
-w[fedett] = 0; Q = sp.csr_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), (sor, N)); A = Q.T @ Q
+        a, b = d[:-1], d[1:]; c = gy * np.sqrt((15. ** 4) * (a + b) / 2) / ((a + b) / 2); k = np.arange(sor, sor + len(a)); sor += len(a); I += [k, k, k]; J += [L[:-2], L[1:-1], L[2:]]; V += [c / a, -c * (1 / a + 1 / b), c / b]
+w[fedett | ~benn] = 0; w[kapu] = 1e6; eps = np.where(fedett | ~benn, 1e-9, 1e-4); Q = sp.csr_matrix((np.concatenate(V), (np.concatenate(I), np.concatenate(J))), (sor, N)); A = Q.T @ Q
 if tI: a, b, c = map(np.concatenate, (tI, tJ, tS)); k = np.arange(len(a)); R = sp.csr_matrix((np.r_[np.sqrt(c), -np.sqrt(c)], (np.r_[k, k], np.r_[a, b])), (len(a), N)); A = A + R.T @ R
 H = D.copy(); ww = w.copy()
-for it in range(4): H = splu((A + sp.diags(ww + 1e-4)).tocsc(), permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True)).solve((ww + 1e-4) * D); ww = w * np.minimum(1, .5 / np.maximum(np.abs(H - D), 1e-6))
-r = np.abs(H - D)[w > 0]; lep('útmagasság kész; eltérés a tereptől: medián %.2f, 95%%: %.2f, 99%%: %.2f m' % tuple(np.percentile(r, (50, 95, 99))))
+for it in range(4): H = splu((A + sp.diags(ww + eps)).tocsc(), permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True)).solve((ww + eps) * D); ww = w * np.minimum(1, .5 / np.maximum(np.abs(H - D), 1e-6))
+r = np.abs(H - D)[(w > 0) & benn]; lep('útmagasság kész; eltérés a tereptől: medián %.2f, 95%%: %.2f, 99%%: %.2f m' % tuple(np.percentile(r, (50, 95, 99))))
 # ---- élek csomóponttól csomópontig, csempénként
 NEVEK = collections.defaultdict(dict); cst = {c: collections.defaultdict(list) for c in CSK}; jel = dict(el=0, lejt15=0, km=0.)
 def nevi(c, s):
@@ -152,7 +177,7 @@ def fuz(L, c, ori=True):
     d = d.astype(np.int16); return n, k[:, 0], k[:, 1], d[:, 0], d[:, 1]
 ki = {}; lef = {}; rng = np.arange(RACS + 1) * (CS // RACS) if CS % RACS == 0 else np.arange(RACS + 1) * (CS / RACS)
 for c in CSK:
-    t = {}; C = cst[c]; gx, gy = np.meshgrid(c[0] * CS + rng, c[1] * CS + rng); h, lef[c] = mag.racs(gx, gy); al = float(np.floor(h.min())); t['mag_alap'] = np.array([al], np.float32); t['mag'] = deltaz(np.round((h - al) * 10).astype(np.uint16)); t['felszin'] = felszin(c).ravel()
+    t = {}; C = cst[c]; h, lef[c] = mag.csempe(c); al = float(np.floor(h.min())); t['mag_alap'] = np.array([al], np.float32); t['mag'] = deltaz(np.round((h - al) * 10).astype(np.uint16)); t['felszin'] = felszin(c).ravel()
     E = C['el']; t['ut_id'] = np.array([e[0] for e in E], np.int64)
     for nv, i in (('ut_kezd', 1), ('ut_veg', 2)): t[nv] = np.array([kulcs[e[i]] for e in E], np.int64)
     for nv, j, tp in (('ut_oszt', 0, 'u1'), ('ut_sav', 1, 'u1'), ('ut_szel', 2, 'u2'), ('ut_seb', 3, 'u1'), ('ut_jel', 4, 'u2'), ('ut_szint', 5, 'i1'), ('ut_burk', 6, 'u1')): t[nv] = np.array([e[3][j] for e in E], tp)
