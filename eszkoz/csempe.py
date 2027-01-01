@@ -21,15 +21,16 @@ OSZT = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified',
 ALAPSEB = [130, 100, 100, 100, 100, 100, 50, 20, 30, 10, 30, 50]; ALAPSZ = [11.5, 9.5, 7.5, 7., 6.5, 5.5, 5.5, 5., 4., 5., 3., 5.]
 BURK = {'asphalt': 1, 'concrete': 2, 'paved': 1, 'chipseal': 1, 'sett': 3, 'paving_stones': 4, 'cobblestone': 3, 'gravel': 5, 'fine_gravel': 5, 'compacted': 5, 'unpaved': 5, 'ground': 6, 'dirt': 6, 'grass': 7, 'grass_paver': 7, 'pebblestone': 5, 'wood': 8, 'metal': 9}
 def szam(v, alap):
-    try: return float(str(v).split(';')[0].replace(',', '.').replace('m', '').strip())
+    try: f = float(str(v).split(';')[0].replace(',', '.').replace('m', '').strip())
     except ValueError: return alap
+    return f if np.isfinite(f) else alap
 def ut_tul(t):
     h = t['highway']; link = h.endswith('_link'); c = OSZT.index(h.replace('_link', '')); korf = t.get('junction') in ('roundabout', 'circular'); egy = -1 if t.get('oneway') == '-1' else 1 if t.get('oneway') == 'yes' or korf or (c == 0 and t.get('oneway') != 'no') else 0
-    sav = int(min(szam(t.get('lanes'), 0), 8)); sz = szam(t.get('width'), 0)
+    sav = int(np.clip(szam(t.get('lanes'), 0), 0, 8)); sz = float(np.clip(szam(t.get('width'), 0), 0, 60))
     if not 2 <= sz <= 30: sz = sav * (3.5 if c < 3 else 3.1) + (2.5 if c == 0 else .8) if sav else (5. if link or (egy and c > 1) else ALAPSZ[c])
     ms = t.get('maxspeed', ''); v = {'walk': 7, 'AT:urban': 50, 'AT:rural': 100, 'AT:motorway': 130, 'AT:zone30': 30, 'AT:zone:30': 30, 'none': 130}.get(ms) or szam(ms, 0) or (60 if link else ALAPSEB[c])
     al = t.get('tunnel'); z = (egy == 1) | (egy == -1) << 1 | (t.get('bridge', 'no') != 'no') << 2 | (al not in (None, 'no', 'building_passage', 'avalanche_protector')) << 3 | (t.get('covered', 'no') != 'no' or al in ('avalanche_protector', 'building_passage')) << 4 | korf << 5 | link << 6 | (t.get('lit') == 'yes') << 7 | (t.get('access') in ('private', 'no') and t.get('bus') not in ('yes', 'designated')) << 8 | (t.get('sidewalk') in ('both', 'left', 'yes')) << 9 | (t.get('sidewalk') in ('both', 'right', 'yes')) << 10 | ('maxspeed' in t) << 11
-    b = BURK.get(t.get('surface'), 5 if c == 10 and t.get('tracktype') not in ('grade1', None) else 0); return c, sav, int(round(sz * 10)), int(min(v, 255)), z, int(szam(t.get('layer'), 0)), b
+    b = BURK.get(t.get('surface'), 5 if c == 10 and t.get('tracktype') not in ('grade1', None) else 0); return c, sav, int(round(sz * 10)), int(np.clip(v, 0, 255)), z, int(np.clip(szam(t.get('layer'), 0), -20, 20)), b
 # 12 m-nél sűrűbb pontsor; az OSM-pont azonosítója a kulcs, a beszúrt pontoké negatív sorszám, a csempehatáron lévőké is
 TAV = 12 / M1; pid = {}; PX, PY = [], []
 def pont(k, x, y):
@@ -118,7 +119,7 @@ for o in S['h']:
     a = gyuru(o[3]); m = a.mean(0); c = (int(m[0] // CS), int(m[1] // CS))
     if c not in cst or len(a) < 3: continue
     t = o[2]; f = FAJTA.get(t['building'], 0); f = 7 if t.get('amenity') == 'place_of_worship' else 9 if t.get('tourism') in ('hotel', 'guest_house') and f < 3 else 6 if 'shop' in t and f < 3 else f; em = szam(t.get('building:levels'), 0)
-    cst[c]['haz'].append((o[1], f, int(min(em, 60) * 2), TETO.get(t.get('roof:shape'), 0), int(min(max(szam(t.get('height'), 0), 0), 400) * 10), szin(t.get('building:colour')), szin(t.get('roof:colour')), [suru(np.r_[a, a[:1]])[:-1]] + [suru(gyuru(np.array(b, np.int64).reshape(-1, 2))) for b in o[4] if len(b) > 7]))
+    cst[c]['haz'].append((o[1], f, int(np.clip(em, 0, 60) * 2), TETO.get(t.get('roof:shape'), 0), int(min(max(szam(t.get('height'), 0), 0), 400) * 10), szin(t.get('building:colour')), szin(t.get('roof:colour')), [suru(np.r_[a, a[:1]])[:-1]] + [suru(gyuru(np.array(b, np.int64).reshape(-1, 2))) for b in o[4] if len(b) > 7]))
 from shapely.geometry import LineString, box
 DOB = {c: box(c[0] * CS, c[1] * CS, (c[0] + 1) * CS, (c[1] + 1) * CS) for c in CSK}
 for o in S['v']:
@@ -129,7 +130,7 @@ for o in S['v']:
             if c not in cst: continue
             if (lo == hi).all(): R = [a]
             else: ls = ls or LineString(a); g = ls.intersection(DOB[c]); R = [np.round(np.array(k.coords)).astype(np.int64) for k in getattr(g, 'geoms', [g]) if k.geom_type == 'LineString']
-            for q in (r for r in R if len(r) > 1): cst[c]['von'].append((o[1], VF[f"{t['k']}={t['v']}"], int(min(szam(t.get('width'), 0), 200) * 10), (t.get('bridge', 'no') != 'no') | (t.get('tunnel', 'no') != 'no') << 1, suru(q)))
+            for q in (r for r in R if len(r) > 1): cst[c]['von'].append((o[1], VF[f"{t['k']}={t['v']}"], int(np.clip(szam(t.get('width'), 0), 0, 200) * 10), (t.get('bridge', 'no') != 'no') | (t.get('tunnel', 'no') != 'no') << 1, suru(q)))
 for o in S['p']:
     x, y = o[3][0]; c = (int(x // CS), int(y // CS)); t = o[2]
     if c in cst: n = t.get('name') or (t.get('traffic_sign') or (t['v'] if t['k'] == 'traffic_sign' else '')) or t.get('maxspeed', ''); cst[c]['pont'].append((o[1], PF.get(f"{t['k']}={t['v']}", PF['traffic_sign']), nevi(c, n), x - c[0] * CS, y - c[1] * CS))

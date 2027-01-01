@@ -16,6 +16,8 @@ venv/bin/python eszkoz/csempe.py blokk ki 269_178
 venv/bin/python eszkoz/ellenor.py ki blokk/jaratok.json -
 ```
 
+Ellenőrző kép (`eszkoz/kep.py`) készítéséhez a `pillow` csomag is kell.
+
 ## A csomag felépítése
 Egy `.atcs` fájl egy z9-es blokk, benne z12-es csempék. Koordináta: Web Mercator egész egységben (a világ 2^29 egység), a csempe bal felső sarkától. Olvasás: `csomag_olvas` az `eszkoz/kozos.py`-ban.
 Nevek: a `nevek` lista 0. eleme üres (nincs név), az `ut_nev`, `ut_ref` és `pont_nev` közvetlenül ebbe mutat. Magasságok: domborzat 0,1 m, utak 0,05 m.
